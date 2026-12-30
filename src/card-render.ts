@@ -42,6 +42,7 @@ export function detectOctoCardLayout(card: Record<string, unknown>): OctoCardLay
 
 /** 单个工具步骤的状态。 */
 export interface CardStep {
+  uiLabel?: string;
   tool: string;
   status: "running" | "done" | "error";
   durationMs?: number;

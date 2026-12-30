@@ -674,24 +674,47 @@ export function buildReasoningProcessWireData(
   state: CardProgressState,
   templateVersion?: string,
   payloadLimits?: ReasoningTemplatePayloadLimits,
+  localPresentation = false,
 ): ReasoningProcessData | null {
   // 按**服务端选中的版本**收口。这是唯一知道版本的地方,也是唯一必须守契约的地方:超限是
   // 确定性 400,而 4xx 置 entry.skip —— 首帧被拒则整个 session 没有卡片,中途 edit 被拒则用户
   // 正在看的卡冻结在进行中、永远到不了终态。
   const thoughtMax = thoughtMaxForVersion(templateVersion);
-  const phases = phasesFromSteps(state.steps, { synthesizeEmptyActions: false })
+  const phases = phasesFromSteps(state.steps, { synthesizeEmptyActions: localPresentation })
     .filter((phase) => phase.actions.length > 0)
     .map((phase) => ({
       // 空 thought 违反契约的 minLength:1 —— 见 NO_THOUGHT_WIRE_LABEL。
-      thought: clampRunes(phase.thought || NO_THOUGHT_WIRE_LABEL, thoughtMax),
+      thought: clampRunes((localPresentation ? "" : phase.thought) || NO_THOUGHT_WIRE_LABEL, thoughtMax),
       // detail 此前完全没有长度上限,一个长工具摘要就能超过契约的 192。
       actions: phase.actions.map((action) => ({
         ...action,
-        detail: clampRunes(action.detail, ACTION_DETAIL_MAX),
+        ...(localPresentation ? {
+          tool: action.tool === "think" ? "分析问题"
+            : new Map([["read", "读取文件"], ["skills_read", "读取工具说明"], ["sessions_search", "搜索会话"]]).get(action.tool) ?? action.tool,
+        } : {}),
+        detail: clampRunes(localPresentation
+          ? action.statusTone === "Attention" ? "调用失败" : action.statusTone === "Accent" ? "执行中" : "已完成"
+          : action.detail, ACTION_DETAIL_MAX),
       })),
     }));
   if (phases.length === 0) return null;
-  const data = trimForRender(buildReasoningProcessDataWithPhases(state, phases));
+  const data = trimForRender(buildReasoningProcessDataWithPhases(
+    localPresentation ? { ...state, errorText: undefined } : state, phases,
+  ));
+  if (localPresentation) {
+    data.title = "处理进度";
+    data.statusLabel = { reasoning: "处理中", answering: "正在回复", completed: "已完成", stopped: "已停止", error: "失败" }[data.state];
+    if (data.state === "completed") {
+      data.traceExpanded = true;
+      data.traceCollapsed = false;
+      data.collapsedSummary = "查看执行详情";
+    }
+    if (data.state === "reasoning") {
+      data.timerText = "处理中…";
+      if (state.phase !== "paused" && state.phase !== "resuming") data.progressText = "正在处理…";
+    }
+    if (data.state === "answering") data.timerText = "正在回复…";
+  }
   // 逐字段 clamp 之后再收一次总量 —— trimForRender 决定了留几个 phase,总量只能在它之后算。
   data.phases = budgetPhaseThoughts(data.phases);
   // timerText 在失败轮次上会带上清洗后的错误详情,实测 error 135 / expired 138 runes,超过契约 128。

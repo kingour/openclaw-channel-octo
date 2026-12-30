@@ -17,6 +17,8 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 import { ChannelType } from "./types.js";
 import {
   editTemplateCardMessage,
+  editCardMessage,
+  sendCardMessage,
   httpStatusFromApiFetchError,
   sendTemplateCardMessage,
   type CardProfileManifest,
@@ -28,8 +30,9 @@ import {
   getBotCardProfile,
   peekBotCardProfile,
 } from "./card-profile-cache.js";
+import { actionLabel, layoutFrame } from "./card-progress-layout.js";
 import { deriveCardCaps } from "./card-caps.js";
-import { summarizeToolParams, SUBAGENT_WAIT_STEP_TOOL, type CardStep, type CardProgressState } from "./card-render.js";
+import { summarizeToolParams, SUBAGENT_WAIT_STEP_TOOL, type CardStep, type CardProgressState, type CardCaps } from "./card-render.js";
 import {
   HOST_NO_SUMMARY_PLACEHOLDER,
   buildReasoningProcessId,
@@ -114,6 +117,7 @@ interface CardEntry {
   flushAbort?: AbortController;
   /** Server-selected ref, pinned for every frame of a Registry-authored message. */
   templateRef?: CardTemplateRef;
+  layoutCaps?: CardCaps;
   /** Server-advertised complete type-17 payload limit, pinned with the selected template ref. */
   maxPayloadBytes?: number;
   /** Next positive CAS value for a Registry edit. */
@@ -465,7 +469,14 @@ function resolveEntryDeliveryMode(entry: CardEntry): void {
     : { ref: null as null, reason: "no-profile" as const };
   if (outcome.ref) {
     entry.templateRef = outcome.ref;
-    entry.maxPayloadBytes = deriveCardCaps(profile!).maxPayloadBytes;
+    const caps = deriveCardCaps(profile!);
+    if (profile?.config?.display_enabled === true && profile.card_version === "1.5" &&
+        profile.profiles?.includes("octo/v1") &&
+        ["ColumnSet", "Column", "Container", "TextBlock", "ActionSet"].every(k => !caps.elements || caps.elements.has(k)) &&
+        (!caps.actions || caps.actions.has("Action.ToggleVisibility"))) {
+      entry.layoutCaps = caps;
+    }
+    entry.maxPayloadBytes = caps.maxPayloadBytes;
     dbg(`selected Registry reasoning template ${outcome.ref.id}@${outcome.ref.version}`);
     return;
   }
@@ -611,11 +622,12 @@ async function waitForRegistryRetry(ms: number, signal: AbortSignal): Promise<vo
 }
 
 async function editTemplateCardWithRetry(
-  params: Parameters<typeof editTemplateCardMessage>[0],
+  params: Parameters<typeof editTemplateCardMessage>[0] | Parameters<typeof editCardMessage>[0],
 ): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await editTemplateCardMessage(params);
+      if ("card" in params) await editCardMessage(params);
+      else await editTemplateCardMessage(params);
       return;
     } catch (error) {
       const delay = REGISTRY_EDIT_RETRY_DELAYS_MS[attempt];
@@ -640,7 +652,7 @@ async function editEntryProgress(params: {
     ? buildReasoningProcessWireData(state, templateRef.version, {
         templateRef,
         maxPayloadBytes: entry.maxPayloadBytes,
-      })
+      }, !entry.layoutCaps)
     : null;
   if (!data || !templateRef) return false;
   const previous = entry.templateEditPromise;
@@ -663,9 +675,7 @@ async function editEntryProgress(params: {
         messageId,
         channelId: entry.ctx.channelId,
         channelType: entry.ctx.channelType,
-        templateRef,
-        state: data.state,
-        data,
+        ...(entry.layoutCaps ? layoutFrame(data, entry.layoutCaps, state, entry.startedAt) : { templateRef, state: data.state, data }),
         cardSeq,
         // 调用方意图 **与** 非终态双重约束。只看 state 会把 markCardPaused 的持久 paused 帧
         // (contractState 映射成 reasoning,却可能挂上 PAUSED_CARD_TTL_MS=1h)误标 transient;
@@ -781,26 +791,26 @@ async function runFlush(sessionKey: string, entry: CardEntry): Promise<void> {
       const data = buildReasoningProcessWireData(state, entry.templateRef.version, {
         templateRef: entry.templateRef,
         maxPayloadBytes: entry.maxPayloadBytes,
-      });
+      }, !entry.layoutCaps);
       if (!data) {
         dbg("Registry first frame deferred: no phases with actions or payload exceeds the minimum wire size");
         return;
       }
-      const res = await sendTemplateCardMessage({
+      const sendParams = {
         apiUrl: entry.ctx.apiUrl,
         botToken: entry.ctx.botToken,
         channelId: entry.ctx.channelId,
         channelType: entry.ctx.channelType,
-        templateRef: entry.templateRef,
-        state: data.state,
-        data,
         // The placeholder frame is part of the debounced flush path, so it opts out of the
         // shared 429 backoff for the same reason the transient edits do: a sleep here holds
         // entry.inFlight and stalls every frame queued behind it. Rate limiting for progress
         // frames is handled by the cooldown gate instead.
         retryOn429: false,
         signal,
-      });
+      };
+      const res = entry.layoutCaps
+        ? await sendCardMessage({ ...sendParams, ...layoutFrame(data, entry.layoutCaps, state, entry.startedAt) })
+        : await sendTemplateCardMessage({ ...sendParams, templateRef: entry.templateRef, state: data.state, data });
       entry.messageId = res?.message_id;
       if (!isCurrentEntry(sessionKey, entry)) return;
       if (!entry.messageId) {
@@ -1887,6 +1897,8 @@ export function registerCardProgress(api: OpenClawPluginApi): void {
     entry.steps.push({
       tool: e.toolName,
       status: "running",
+      uiLabel: actionLabel(e.toolName),
+      startedAt: Date.now(),
       summary: summarizeToolParams(e.toolName, e.params),
       ...(e.toolCallId ? { toolCallId: e.toolCallId } : {}),
     });
@@ -1984,6 +1996,7 @@ export function registerCardProgress(api: OpenClawPluginApi): void {
     if (target) {
       target.status = e.error ? "error" : "done";
       if (typeof e.durationMs === "number") target.durationMs = e.durationMs;
+      else if (target.startedAt !== undefined) target.durationMs = Math.max(0, Date.now() - target.startedAt);
       if (e.error) target.error = e.error;
       if (!e.error) target.resultSummary = summarizeToolResult(e.toolName, e.result);
     }
@@ -2034,6 +2047,7 @@ export function registerCardProgress(api: OpenClawPluginApi): void {
     if (target) {
       target.status = e.outcome === "error" ? "error" : "done";
       if (typeof e.durationMs === "number") target.durationMs = e.durationMs;
+      else if (target.startedAt !== undefined) target.durationMs = Math.max(0, Date.now() - target.startedAt);
       if (e.outcome === "error") target.error = e.errorCategory ?? e.failureKind;
     }
     if (e.failureKind === "aborted") entry.phase = "stopped";
