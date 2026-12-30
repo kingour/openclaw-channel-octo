@@ -415,6 +415,45 @@ describe("server-driven Registry reasoning progress", () => {
     expect(sends[0]?.body?.payload).not.toHaveProperty("card");
   });
 
+  it.each(["omitted", "off", "display", "fallback", "no-columnset"] as const)(
+    "uses the selected progress-card presentation for %s",
+    async (mode) => {
+      const wire = mockFetch({ profile: {
+        ...profile(),
+        card_version: mode === "fallback" ? "1.4" : "1.5",
+        // Mirrors the deployed manifest: nested Column is not a standalone capability.
+        elements: ["TextBlock", "RichTextBlock", "Image", "ImageSet", "Container",
+          "ColumnSet", "FactSet", "Table", "ActionSet"].filter(
+          element => mode !== "no-columnset" || element !== "ColumnSet",
+        ),
+        actions: ["Action.OpenUrl", "Action.ToggleVisibility", "Action.CopyToClipboard"],
+      } });
+      global.fetch = wire.fetch as typeof fetch;
+      const handlers = makeApi();
+      const sessionKey = "local-card-style";
+      setCardContext(sessionKey, context(mode === "omitted" ? {} : {
+        localProgressCardStyle: mode !== "off",
+      }));
+      await triggerFirstFrame(handlers, sessionKey);
+      handlers.after_tool_call?.({ toolName: "read", toolCallId: "tool-1" }, { sessionKey, runId: "run-1" });
+      await vi.advanceTimersByTimeAsync(900);
+      const sent = wire.calls.find(call => call.url.includes("/sendMessage"))?.body?.payload;
+      const edited = wire.calls.find(call => call.url.includes("/message/edit"))?.body;
+      expect(edited).toBeDefined();
+      if (mode === "display") {
+        expect(sent).toHaveProperty("card.type", "AdaptiveCard");
+        expect(JSON.parse(String(edited?.content_edit))).toHaveProperty("card.type", "AdaptiveCard");
+        expect(JSON.stringify(sent)).toContain("读取文件");
+        expect(JSON.stringify(sent)).toContain("timeline_detail");
+        expect(JSON.stringify(sent)).toContain("个步骤");
+      } else {
+        expect(sent).toHaveProperty("template_ref.version", "0.3.0");
+        expect(edited).toHaveProperty("template_ref.version", "0.3.0");
+        expect(sent).toHaveProperty("data.title", mode === "fallback" || mode === "no-columnset" ? "处理进度" : "Reasoning");
+      }
+    },
+  );
+
   it("never retries a rejected Registry first frame as raw Model B", async () => {
     const wire = mockFetch({
       sendResponses: [{ status: 400, body: '{"code":"card_invalid"}' }],

@@ -2892,6 +2892,7 @@ export async function handleInboundMessage(params: {
       channelId: replyChannelId,
       channelType: replyChannelType,
       reasoningVisibility,
+      localProgressCardStyle: account.config.localProgressCardStyle === true,
       ...(effectiveOnBehalfOf ? { onBehalfOf: effectiveOnBehalfOf } : {}),
     });
     // Allocate ownership before calling the host: a delayed older prompt hook

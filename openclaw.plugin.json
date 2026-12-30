@@ -85,6 +85,10 @@
             "default": true,
             "description": "Document comment @Bot tasks: routes task replies to the doc comment thread instead of IM. If a real HTTP 403 prevents comment delivery and the fallback comment also fails, one fixed, content-free requester DM may report that failure. Enabled by default; false disables document tasks only. Event polling may remain active for generic Bot Tasks or interactive cards."
           },
+          "localProgressCardStyle": {
+            "type": "boolean",
+            "description": "Opt into the local Hermes-style IM progress card. Off by default; server card policy still applies. Per-account values override the channel default."
+          },
           "docTaskProgress": {
             "type": "boolean",
             "default": true,
@@ -159,6 +163,10 @@
                   "type": "boolean",
                   "default": true,
                   "description": "Document comment @Bot tasks: routes task replies to the doc comment thread instead of IM. If a real HTTP 403 prevents comment delivery and the fallback comment also fails, one fixed, content-free requester DM may report that failure. Enabled by default; false disables document tasks only. Event polling may remain active for generic Bot Tasks or interactive cards."
+                },
+                "localProgressCardStyle": {
+                  "type": "boolean",
+                  "description": "Opt into the local Hermes-style IM progress card. Off by default; server card policy still applies. Per-account values override the channel default."
                 },
                 "docTaskProgress": {
                   "type": "boolean",

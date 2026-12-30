@@ -63,6 +63,7 @@ export interface CardContext {
   /** persona-clone 身份;存在则跳过卡片(服务端拒 type-17 OBO)。 */
   onBehalfOf?: string;
   /** OpenClaw reasoning visibility resolved for this turn/session. */
+  localProgressCardStyle?: boolean;
   reasoningVisibility?: "off" | "on" | "stream";
 }
 
@@ -118,6 +119,7 @@ interface CardEntry {
   /** Server-selected ref, pinned for every frame of a Registry-authored message. */
   templateRef?: CardTemplateRef;
   layoutCaps?: CardCaps;
+  localProgressCardStyle?: boolean;
   /** Server-advertised complete type-17 payload limit, pinned with the selected template ref. */
   maxPayloadBytes?: number;
   /** Next positive CAS value for a Registry edit. */
@@ -470,9 +472,11 @@ function resolveEntryDeliveryMode(entry: CardEntry): void {
   if (outcome.ref) {
     entry.templateRef = outcome.ref;
     const caps = deriveCardCaps(profile!);
-    if (profile?.config?.display_enabled === true && profile.card_version === "1.5" &&
+    entry.localProgressCardStyle = entry.ctx.localProgressCardStyle === true;
+    if (entry.localProgressCardStyle && profile?.config?.display_enabled === true && profile.card_version === "1.5" &&
         profile.profiles?.includes("octo/v1") &&
-        ["ColumnSet", "Column", "Container", "TextBlock", "ActionSet"].every(k => !caps.elements || caps.elements.has(k)) &&
+        // Column is nested within ColumnSet and is not advertised as a standalone element.
+        ["ColumnSet", "Container", "TextBlock", "ActionSet"].every(k => !caps.elements || caps.elements.has(k)) &&
         (!caps.actions || caps.actions.has("Action.ToggleVisibility"))) {
       entry.layoutCaps = caps;
     }
@@ -652,7 +656,7 @@ async function editEntryProgress(params: {
     ? buildReasoningProcessWireData(state, templateRef.version, {
         templateRef,
         maxPayloadBytes: entry.maxPayloadBytes,
-      }, !entry.layoutCaps)
+      }, entry.localProgressCardStyle === true && !entry.layoutCaps)
     : null;
   if (!data || !templateRef) return false;
   const previous = entry.templateEditPromise;
@@ -791,7 +795,7 @@ async function runFlush(sessionKey: string, entry: CardEntry): Promise<void> {
       const data = buildReasoningProcessWireData(state, entry.templateRef.version, {
         templateRef: entry.templateRef,
         maxPayloadBytes: entry.maxPayloadBytes,
-      }, !entry.layoutCaps);
+      }, entry.localProgressCardStyle === true && !entry.layoutCaps);
       if (!data) {
         dbg("Registry first frame deferred: no phases with actions or payload exceeds the minimum wire size");
         return;
@@ -1897,8 +1901,7 @@ export function registerCardProgress(api: OpenClawPluginApi): void {
     entry.steps.push({
       tool: e.toolName,
       status: "running",
-      uiLabel: actionLabel(e.toolName),
-      startedAt: Date.now(),
+      ...(entry.ctx.localProgressCardStyle === true ? { uiLabel: actionLabel(e.toolName), startedAt: Date.now() } : {}),
       summary: summarizeToolParams(e.toolName, e.params),
       ...(e.toolCallId ? { toolCallId: e.toolCallId } : {}),
     });
@@ -1996,7 +1999,7 @@ export function registerCardProgress(api: OpenClawPluginApi): void {
     if (target) {
       target.status = e.error ? "error" : "done";
       if (typeof e.durationMs === "number") target.durationMs = e.durationMs;
-      else if (target.startedAt !== undefined) target.durationMs = Math.max(0, Date.now() - target.startedAt);
+      else if (entry.ctx.localProgressCardStyle === true && target.startedAt !== undefined) target.durationMs = Math.max(0, Date.now() - target.startedAt);
       if (e.error) target.error = e.error;
       if (!e.error) target.resultSummary = summarizeToolResult(e.toolName, e.result);
     }
@@ -2047,7 +2050,7 @@ export function registerCardProgress(api: OpenClawPluginApi): void {
     if (target) {
       target.status = e.outcome === "error" ? "error" : "done";
       if (typeof e.durationMs === "number") target.durationMs = e.durationMs;
-      else if (target.startedAt !== undefined) target.durationMs = Math.max(0, Date.now() - target.startedAt);
+      else if (entry.ctx.localProgressCardStyle === true && target.startedAt !== undefined) target.durationMs = Math.max(0, Date.now() - target.startedAt);
       if (e.outcome === "error") target.error = e.errorCategory ?? e.failureKind;
     }
     if (e.failureKind === "aborted") entry.phase = "stopped";

@@ -41,6 +41,7 @@ export interface OctoAccountConfig {
   cardDisplay?: boolean;
   /** @deprecated Ignored; the server's per-Bot interaction_enabled is authoritative. */
   cardInteraction?: boolean;
+  localProgressCardStyle?: boolean;
   docTaskProgress?: boolean; // Default on; account setting overrides the channel default.
   docTasks?: boolean;  // Document comment @Bot tasks. Default on; boolean false opts out.
   botTasks?: boolean;  // Generic server-issued Bot Tasks. Default on; boolean false opts out.
@@ -73,6 +74,7 @@ export interface OctoConfig {
   cardDisplay?: boolean;
   /** @deprecated Ignored; the server's per-Bot interaction_enabled is authoritative. */
   cardInteraction?: boolean;
+  localProgressCardStyle?: boolean;
   docTaskProgress?: boolean; // Default on; account setting overrides the channel default.
   docTasks?: boolean;  // Top-level default for document comment @Bot tasks
   botTasks?: boolean;  // Top-level default for generic Bot Tasks
@@ -108,6 +110,9 @@ export const EVENT_WAIT_SECONDS_DESCRIPTION =
 
 export const DOC_TASKS_DESCRIPTION =
   "Document comment @Bot tasks: routes task replies to the doc comment thread instead of IM. If a real HTTP 403 prevents comment delivery and the fallback comment also fails, one fixed, content-free requester DM may report that failure. Enabled by default; false disables document tasks only. Event polling may remain active for generic Bot Tasks or interactive cards.";
+
+export const LOCAL_PROGRESS_CARD_STYLE_DESCRIPTION =
+  "Opt into the local Hermes-style IM progress card. Off by default; server card policy still applies. Per-account values override the channel default.";
 
 export const DOC_TASK_PROGRESS_DESCRIPTION =
   "Upload document task receipts and sanitized tool inputs/outputs to docsApiUrl, visible to all document readers. Enabled by default; false disables uploads without disabling tasks or replies. Credential filtering does not classify confidential business data. Deploy the receipt endpoint before upgrading; upload failures do not prevent execution or replies. Per-account values override the channel default.";
@@ -193,6 +198,7 @@ export const OctoConfigJsonSchema = {
       historyLimit: { type: "number", minimum: 1, maximum: 100 },
       historyPromptTemplate: { type: "string" },
       docTasks: { type: "boolean", default: true, description: DOC_TASKS_DESCRIPTION },
+      localProgressCardStyle: { type: "boolean", description: LOCAL_PROGRESS_CARD_STYLE_DESCRIPTION },
       docTaskProgress: { type: "boolean", default: true, description: DOC_TASK_PROGRESS_DESCRIPTION },
       botTasks: { type: "boolean", default: true, description: BOT_TASKS_DESCRIPTION },
       onBehalfOf: { type: "string" },
@@ -220,6 +226,7 @@ export const OctoConfigJsonSchema = {
             historyLimit: { type: "number", minimum: 1, maximum: 100 },
             historyPromptTemplate: { type: "string" },
             docTasks: { type: "boolean", default: true, description: DOC_TASKS_DESCRIPTION },
+            localProgressCardStyle: { type: "boolean", description: LOCAL_PROGRESS_CARD_STYLE_DESCRIPTION },
             docTaskProgress: { type: "boolean", default: true, description: DOC_TASK_PROGRESS_DESCRIPTION },
             botTasks: { type: "boolean", default: true, description: BOT_TASKS_DESCRIPTION },
             onBehalfOf: { type: "string" },
